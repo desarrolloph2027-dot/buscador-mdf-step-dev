@@ -262,6 +262,86 @@ st.markdown("""
         border-color: #94A3B8 !important;
     }
 
+    /* Vista previa de tabla estilo Excel en Carga Masiva */
+    .mdf-excel-preview-box {
+        background: #FFFFFF;
+        border: 1px solid #CBD5E1;
+        border-radius: 11px;
+        padding: 14px 18px;
+        margin-top: 10px;
+        margin-bottom: 10px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+    }
+    .mdf-excel-preview-title {
+        font-size: 13.5px;
+        font-weight: 700;
+        color: #1D4ED8;
+        margin-bottom: 4px;
+    }
+    .mdf-excel-preview-sub {
+        font-size: 12px;
+        color: #64748B;
+        margin-bottom: 10px;
+    }
+    .mdf-excel-table {
+        width: 100%;
+        max-width: 660px;
+        border-collapse: collapse;
+        font-size: 12.5px;
+        background: #FFFFFF;
+    }
+    .mdf-excel-table th {
+        background-color: #E2E8F0;
+        color: #334155;
+        font-weight: 700;
+        text-align: center;
+        padding: 6px 10px;
+        border: 1px solid #CBD5E1;
+    }
+    .mdf-excel-table td {
+        padding: 7px 12px;
+        border: 1px solid #CBD5E1;
+        font-family: 'JetBrains Mono', monospace;
+        font-size: 12px;
+        color: #0F172A;
+    }
+    .mdf-excel-row-num {
+        background-color: #E2E8F0 !important;
+        color: #334155 !important;
+        font-family: 'Inter', sans-serif !important;
+        font-weight: 700;
+        text-align: center;
+        width: 36px;
+    }
+    .mdf-excel-hdr-green {
+        background-color: #14532D !important;
+        color: #FFFFFF !important;
+        font-family: 'Inter', sans-serif !important;
+        font-weight: 700;
+    }
+    .mdf-badge-req {
+        background-color: #FFFFFF;
+        color: #14532D;
+        font-size: 9.5px;
+        font-weight: 800;
+        padding: 2px 6px;
+        border-radius: 4px;
+        margin-left: 6px;
+        letter-spacing: 0.3px;
+        vertical-align: middle;
+    }
+    .mdf-badge-opt {
+        background-color: #FFFFFF;
+        color: #B45309;
+        font-size: 9.5px;
+        font-weight: 800;
+        padding: 2px 6px;
+        border-radius: 4px;
+        margin-left: 6px;
+        letter-spacing: 0.3px;
+        vertical-align: middle;
+    }
+
     /* Alertas corporativas */
     .mdf-alert {
         border-radius: 11px;
@@ -1354,7 +1434,7 @@ if st.session_state.get('modulo_activo') is None:
             <h1 class="mdf-hero-title">🔷 PLATAFORMA CORPORATIVA STEP C.I</h1>
             <p class="mdf-hero-sub">Seleccione su área operativa e ingrese la clave de acceso correspondiente • Supply Chain</p>
         </div>
-        <div class="mdf-badge-ver">v5.3 Dev • Doble Clave</div>
+        <div class="mdf-badge-ver">v5.4 Dev • Doble Clave</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -1460,7 +1540,7 @@ if st.session_state.get('modulo_activo') == 'imports':
             <h1 class="mdf-hero-title">🚢 IMPORTS • BUSCADOR MDF STEP C.I</h1>
             <p class="mdf-hero-sub">Plataforma Corporativa de Extracción y Validación Técnica • Supply Chain</p>
         </div>
-        <div class="mdf-badge-ver">v5.3 Dev • Imports</div>
+        <div class="mdf-badge-ver">v5.4 Dev • Imports</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -1559,19 +1639,11 @@ if st.session_state.get('modulo_activo') == 'imports':
                 procesar_busqueda_items(items_sku, bd, modo_actual=1)
 
     with tab3:
-        c_up, c_tpl = st.columns([4, 1])
-        with c_up:
-            archivo_masivo = st.file_uploader("Planilla Excel (.xlsx / .xls) de una o varias pestañas", type=["xlsx", "xls"], key="up_masivo")
-        with c_tpl:
-            st.write("")
-            st.write("")
-            bytes_tpl = construir_bytes_excel_simple(
-                [{'PO': '4600004263', 'Material': '3119685000025', 'FERIA': '96'}, {'PO': '4600004278', 'Material': '3209567000417', 'FERIA': ''}],
-                nombre_hoja="Carga_MDF"
-            )
-            st.download_button("📄 Plantilla Excel", data=bytes_tpl, file_name="Formato_Carga_MDF.xlsx", use_container_width=True)
+        st.markdown("**Carga Masiva Automatizada desde Excel (.xlsx / .xls)**")
+        st.caption("Suba su planilla Excel (de una o varias pestañas) para cruzar masivamente con Drive, o descargue el formato de ejemplo.")
+        archivo_masivo = st.file_uploader("Planilla Excel (.xlsx / .xls)", type=["xlsx", "xls"], key="up_masivo", label_visibility="collapsed")
 
-        if archivo_masivo and st.button("🔎 Procesar Planilla Masiva", type="primary", key="btn_masivo"):
+        if archivo_masivo and st.button("🔎 Subir Excel y Buscar", type="primary", key="btn_masivo"):
             xl_sub = pd.ExcelFile(io.BytesIO(archivo_masivo.getvalue()))
             hojas_val = []
             for nh in xl_sub.sheet_names:
@@ -1622,6 +1694,57 @@ if st.session_state.get('modulo_activo') == 'imports':
                             items_cm.append({'po': p, 'sku': s, 'feria': f, 'feria_orig': f_orig})
 
                 procesar_busqueda_items(items_cm, bd, modo_actual=2, excel_tiene_feria=tiene_col_f)
+
+        # Vista previa visual de la estructura requerida del Excel + botón de descarga
+        c_prev, c_btn_fmt = st.columns([4.2, 1.4])
+        with c_prev:
+            st.markdown("""
+            <div class="mdf-excel-preview-box">
+                <div class="mdf-excel-preview-title">📊 Vista previa del formato requerido (.xlsx / .xls)</div>
+                <div class="mdf-excel-preview-sub">El orden de las columnas y pestañas (Renovación / Arrastre) se detecta automáticamente:</div>
+                <table class="mdf-excel-table">
+                    <thead>
+                        <tr>
+                            <th style="width:36px;"></th>
+                            <th>A</th>
+                            <th>B</th>
+                            <th>C</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td class="mdf-excel-row-num">1</td>
+                            <td class="mdf-excel-hdr-green">PO <span class="mdf-badge-req">OBLIGATORIO</span></td>
+                            <td class="mdf-excel-hdr-green">Material <span class="mdf-badge-req">OBLIGATORIO</span></td>
+                            <td class="mdf-excel-hdr-green">FERIA <span class="mdf-badge-opt">OPCIONAL</span></td>
+                        </tr>
+                        <tr>
+                            <td class="mdf-excel-row-num">2</td>
+                            <td>4600004263</td>
+                            <td>3119685000025</td>
+                            <td>96</td>
+                        </tr>
+                        <tr>
+                            <td class="mdf-excel-row-num">3</td>
+                            <td>4600004278</td>
+                            <td>3209567000417</td>
+                            <td style="font-style:italic; color:#64748B; font-family:'Inter',sans-serif;">(vacío → busca en Drive)</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            """, unsafe_allow_html=True)
+        with c_btn_fmt:
+            st.write("")
+            st.write("")
+            st.write("")
+            st.write("")
+            st.write("")
+            bytes_tpl = construir_bytes_excel_simple(
+                [{'PO': '4600004263', 'Material': '3119685000025', 'FERIA': '96'}, {'PO': '4600004278', 'Material': '3209567000417', 'FERIA': ''}],
+                nombre_hoja="Carga_MDF"
+            )
+            st.download_button("📄 Descargar Formato", data=bytes_tpl, file_name="Formato_Carga_MDF.xlsx", type="primary", use_container_width=True)
 
     if st.session_state.get('busqueda_activa'):
         st.markdown("<hr style='border:none; border-top:1px solid #CBD5E1; margin: 18px 0;'>", unsafe_allow_html=True)
@@ -1835,7 +1958,7 @@ elif st.session_state.get('modulo_activo') == 'procurement':
             <h1 class="mdf-hero-title">📦 PROCUREMENT • CONSULTA COMERCIAL STEP</h1>
             <p class="mdf-hero-sub">Extracción de Lote, MOQ, Costos FOB, Punta Precio, Handling, Molde y Pack • Supply Chain</p>
         </div>
-        <div class="mdf-badge-ver">v5.3 Dev • Procurement</div>
+        <div class="mdf-badge-ver">v5.4 Dev • Procurement</div>
     </div>
     """, unsafe_allow_html=True)
 
