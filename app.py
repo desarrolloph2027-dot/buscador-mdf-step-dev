@@ -1,5 +1,6 @@
 import io
 import re
+import hmac
 import html
 import threading
 from datetime import datetime
@@ -134,28 +135,28 @@ st.markdown("""
         background: #FFFFFF;
         border: 1px solid #CBD5E1;
         border-radius: 16px;
-        padding: 28px 30px 22px 30px;
+        padding: 26px 28px 20px 28px;
         box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.06);
         transition: transform 0.18s ease, box-shadow 0.18s ease;
-        margin-bottom: 12px;
-        min-height: 225px;
+        margin-bottom: 10px;
+        min-height: 215px;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
     }
     .mdf-hub-card:hover {
-        transform: translateY(-3px);
-        box-shadow: 0 16px 32px -8px rgba(15, 23, 42, 0.12);
+        transform: translateY(-2px);
+        box-shadow: 0 16px 32px -8px rgba(15, 23, 42, 0.10);
     }
     .mdf-hub-icon {
-        width: 52px;
-        height: 52px;
+        width: 50px;
+        height: 50px;
         border-radius: 13px;
         display: flex;
         align-items: center;
         justify-content: center;
-        font-size: 25px;
-        margin-bottom: 14px;
+        font-size: 24px;
+        margin-bottom: 12px;
     }
     .mdf-hub-tag {
         display: inline-block;
@@ -470,9 +471,15 @@ URL_REGISTRO_VISITAS = st.secrets.get("URL_REGISTRO_VISITAS", "")
 DRIVE_FILE_ID = str(st.secrets.get("DRIVE_FILE_ID", "")).strip()
 STEP_FILE_ID = str(st.secrets.get("STEP_FILE_ID", "")).strip()
 
+# Claves por módulo (se leen desde Secrets con respaldo seguro)
+CLAVE_IMPORTS = str(st.secrets.get("CLAVE_IMPORTS", "CI2027")).strip()
+CLAVE_PROCUREMENT = str(st.secrets.get("CLAVE_PROCUREMENT", "CIprocu.2027")).strip()
+
 # --- INICIALIZACIÓN DE ESTADO DE SESIÓN ---
 defaults_sesion = {
-    'modulo_activo': None,  # None = Pantalla principal | 'imports' | 'procurement'
+    'modulo_activo': None,          # None = Pantalla principal | 'imports' | 'procurement'
+    'auth_imports_ok': False,       # Validación de contraseña para Imports
+    'auth_procurement_ok': False,   # Validación de contraseña para Procurement
     'res_exactas': {'cards': [], 'excel': [], 'meta': []},
     'res_otra_feria': {'cards': [], 'excel': [], 'meta': []},
     'res_sap': {'cards': [], 'excel': [], 'meta': []},
@@ -499,6 +506,12 @@ defaults_sesion = {
 for k, v in defaults_sesion.items():
     if k not in st.session_state:
         st.session_state[k] = v
+
+# Guardia de seguridad: evita entrar a un módulo sin su contraseña validada
+if st.session_state['modulo_activo'] == 'imports' and not st.session_state['auth_imports_ok']:
+    st.session_state['modulo_activo'] = None
+elif st.session_state['modulo_activo'] == 'procurement' and not st.session_state['auth_procurement_ok']:
+    st.session_state['modulo_activo'] = None
 
 # --- CONEXIÓN AUTOMÁTICA A GOOGLE DRIVE ---
 @st.cache_data(ttl=1800, show_spinner=False)
@@ -1165,7 +1178,6 @@ def ejecutar_busqueda_procurement(lista_skus, df_proc):
             continue
 
         encontrados += 1
-        # Si un SKU tiene más de una fila, tomamos la de feria más reciente
         if 'Número de Feria' in matches.columns:
             matches = matches.copy()
             matches['_F_ORD'] = matches['Número de Feria'].apply(lambda x: int(re.sub(r'\D', '', str(x))) if re.sub(r'\D', '', str(x)) else 0)
@@ -1179,13 +1191,11 @@ def ejecutar_busqueda_procurement(lista_skus, df_proc):
 
         req_lote = obtener_campo_df(row, ['Indicador De Requiere Lote']) or "Sin dato"
 
-        # MOQ 1, 2, 3
         moq1 = obtener_campo_df(row, ['Moq1 Cantidad'])
         moq1_t = obtener_campo_df(row, ['Moq1 Tipo'])
         moq2 = obtener_campo_df(row, ['Moq2 Cantidad'])
         moq3 = obtener_campo_df(row, ['Moq3 Cantidad'])
 
-        # FOB 1, 2, 3
         incoterm = obtener_campo_df(row, ['Incoterms']) or "FOB"
         c1 = obtener_campo_df(row, ['Costo 1'])
         m1 = obtener_campo_df(row, ['Moneda 1'])
@@ -1194,14 +1204,11 @@ def ejecutar_busqueda_procurement(lista_skus, df_proc):
         c3 = obtener_campo_df(row, ['Costo 3'])
         m3 = obtener_campo_df(row, ['Moneda 3'])
 
-        # PP (Punta Precio)
         pp_chile = obtener_campo_df(row, ['Valor Punta Precio Chile'])
         pp_id = obtener_campo_df(row, ['Id Punta Precio'])
 
-        # Handling
         handling = obtener_campo_df(row, ['Handling Charge'])
 
-        # Molde / Pago
         tipo_pago = obtener_campo_df(row, ['Tipo De Pago'])
         monto_pago = obtener_campo_df(row, ['Monto Pago'])
         status_pago = obtener_campo_df(row, ['Indicador De Status Pago'])
@@ -1209,7 +1216,6 @@ def ejecutar_busqueda_procurement(lista_skus, df_proc):
         um_refund = obtener_campo_df(row, ['Unidad Medida Pago Refundable'])
         cant_min_refund = obtener_campo_df(row, ['Cantidad Mínima Pago Refundable'])
 
-        # Pack
         inner_sug = obtener_campo_df(row, ['Inner Sugerido'])
         master_sug = obtener_campo_df(row, ['Master Sugerido'])
         vol_master = obtener_campo_df(row, ['Volumen Master Sugerido'])
@@ -1230,14 +1236,12 @@ def ejecutar_busqueda_procurement(lista_skus, df_proc):
                 filas_card.append((k, v))
                 ex_rows.append({'CAMPO': k, 'DATO': v, '_TIPO': 'DATO'})
 
-        # Identificación base
         _add_kv('N° de SKU', sku)
         _add_kv('Descripción SKU', desc_sku)
         _add_kv('Número de Feria', feria_val)
         _add_kv('Status Compra', status_val)
         _add_kv('Proveedor Regular', prov_val)
 
-        # 1. Requiere Lote & Handling & PP
         _add_sec('1. Lote, Punta Precio (PP) y Handling')
         _add_kv('Requiere Lote', req_lote)
         _add_kv('Punta Precio Chile (PP)', f"${pp_chile}" if pp_chile else "Sin dato")
@@ -1245,19 +1249,16 @@ def ejecutar_busqueda_procurement(lista_skus, df_proc):
             _add_kv('ID Punta Precio', pp_id)
         _add_kv('Handling Charge', handling if handling != "" else "0")
 
-        # 2. FOB 1, 2, 3
         _add_sec(f'2. Costos {incoterm} (1, 2, 3)')
         _add_kv(f'{incoterm} 1', f"{m1} {c1}".strip() if c1 != "" else "Sin dato")
         _add_kv(f'{incoterm} 2', f"{m2} {c2}".strip() if c2 != "" else "0")
         _add_kv(f'{incoterm} 3', f"{m3} {c3}".strip() if c3 != "" else "Sin dato")
 
-        # 3. MOQ
         _add_sec('3. Cantidades Mínimas (MOQ)')
         _add_kv('MOQ 1 Cantidad', f"{moq1} (Tipo: {moq1_t})" if (moq1 and moq1_t) else (moq1 or "Sin dato"))
         _add_kv('MOQ 2 Cantidad', moq2 if moq2 != "" else "0")
         _add_kv('MOQ 3 Cantidad', moq3 if moq3 != "" else "Sin dato")
 
-        # 4. Molde
         _add_sec('4. Molde / Condiciones de Pago')
         _add_kv('Tipo de Pago (Molde)', tipo_pago or "NO APLICA")
         _add_kv('Monto Pago', monto_pago if monto_pago != "" else "0")
@@ -1268,7 +1269,6 @@ def ejecutar_busqueda_procurement(lista_skus, df_proc):
         if cant_min_refund and cant_min_refund != "0":
             _add_kv('Cant. Mínima Refundable', cant_min_refund)
 
-        # 5. Pack
         _add_sec('5. Embalaje y Dimensiones Pack')
         _add_kv('Inner Sugerido', inner_sug or "Sin dato")
         _add_kv('Master Sugerido', master_sug or "Sin dato")
@@ -1347,26 +1347,32 @@ else:
             st.logout()
 
 # ==============================================================================
-# VISTA 0: PANTALLA PRINCIPAL (SELECTOR DE MÓDULO: IMPORTS vs PROCUREMENT)
+# VISTA 0: PANTALLA PRINCIPAL CON DOBLE CONTRASEÑA POR MÓDULO
 # ==============================================================================
 if st.session_state['modulo_activo'] is None:
     st.markdown("""
     <div class="mdf-hero">
         <div>
             <h1 class="mdf-hero-title">🔷 PLATAFORMA CORPORATIVA STEP C.I</h1>
-            <p class="mdf-hero-sub">Seleccione el área operativa a la que desea ingresar • Supply Chain</p>
+            <p class="mdf-hero-sub">Seleccione su área operativa e ingrese la clave de acceso correspondiente • Supply Chain</p>
         </div>
-        <div class="mdf-badge-ver">v5.0 Dev • Hub</div>
+        <div class="mdf-badge-ver">v5.1 Dev • Doble Clave</div>
     </div>
     """, unsafe_allow_html=True)
 
     col_imp, col_proc = st.columns(2, gap="large")
 
+    # --- TARJETA 1: IMPORTS ---
     with col_imp:
-        st.markdown("""
+        estado_imp = "🔓 Desbloqueado en esta sesión" if st.session_state['auth_imports_ok'] else "🔒 Requiere clave de Imports"
+        color_est_imp = "#059669" if st.session_state['auth_imports_ok'] else "#64748B"
+        st.markdown(f"""
         <div class="mdf-hub-card" style="border-top: 5px solid #1D4ED8;">
             <div>
-                <div class="mdf-hub-icon" style="background: #EFF6FF; color: #1D4ED8;">🚢</div>
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <div class="mdf-hub-icon" style="background: #EFF6FF; color: #1D4ED8;">🚢</div>
+                    <span style="font-size:11.5px; font-weight:600; color:{color_est_imp};">{estado_imp}</span>
+                </div>
                 <span class="mdf-hub-tag" style="background: #DBEAFE; color: #1E40AF;">Módulo Técnico &amp; Órdenes</span>
                 <h2 style="margin: 4px 0 8px 0; font-size: 22px; font-weight: 700; color: #0F172A;">
                     1. IMPORTS — Buscador MDF STEP
@@ -1377,16 +1383,41 @@ if st.session_state['modulo_activo'] is None:
             </div>
         </div>
         """, unsafe_allow_html=True)
-        if st.button("🚢 Ingresar a Imports (MDF STEP)", type="primary", use_container_width=True, key="go_imports"):
-            st.session_state['modulo_activo'] = 'imports'
-            registrar_visita_silenciosa(usuario_actual, "Acceso Módulo", "Imports (MDF STEP)")
-            st.rerun()
 
+        if st.session_state['auth_imports_ok']:
+            if st.button("🚢 Ingresar a Imports (MDF STEP)", type="primary", use_container_width=True, key="go_imports_unlocked"):
+                st.session_state['modulo_activo'] = 'imports'
+                st.rerun()
+        else:
+            with st.form("form_clave_imports", border=False):
+                pwd_imp = st.text_input(
+                    "Contraseña de acceso Imports",
+                    type="password",
+                    placeholder="Ingrese la clave del área Imports...",
+                    key="input_pwd_imp"
+                )
+                sub_imp = st.form_submit_button("🔐 Validar e Ingresar a Imports", type="primary", use_container_width=True)
+                if sub_imp:
+                    if hmac.compare_digest(pwd_imp.strip(), CLAVE_IMPORTS):
+                        st.session_state['auth_imports_ok'] = True
+                        st.session_state['modulo_activo'] = 'imports'
+                        registrar_visita_silenciosa(usuario_actual, "Acceso Módulo", "Imports (Clave OK)")
+                        st.rerun()
+                    else:
+                        registrar_visita_silenciosa(usuario_actual, "Clave Incorrecta", "Imports")
+                        st.error("⛔ Contraseña incorrecta para el módulo Imports.")
+
+    # --- TARJETA 2: PROCUREMENT ---
     with col_proc:
-        st.markdown("""
+        estado_proc = "🔓 Desbloqueado en esta sesión" if st.session_state['auth_procurement_ok'] else "🔒 Requiere clave de Procurement"
+        color_est_proc = "#059669" if st.session_state['auth_procurement_ok'] else "#64748B"
+        st.markdown(f"""
         <div class="mdf-hub-card" style="border-top: 5px solid #059669;">
             <div>
-                <div class="mdf-hub-icon" style="background: #ECFDF5; color: #059669;">📦</div>
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <div class="mdf-hub-icon" style="background: #ECFDF5; color: #059669;">📦</div>
+                    <span style="font-size:11.5px; font-weight:600; color:{color_est_proc};">{estado_proc}</span>
+                </div>
                 <span class="mdf-hub-tag" style="background: #D1FAE5; color: #065F46;">Módulo Comercial &amp; Costos</span>
                 <h2 style="margin: 4px 0 8px 0; font-size: 22px; font-weight: 700; color: #0F172A;">
                     2. PROCUREMENT — Consulta STEP
@@ -1397,10 +1428,29 @@ if st.session_state['modulo_activo'] is None:
             </div>
         </div>
         """, unsafe_allow_html=True)
-        if st.button("📦 Ingresar a Procurement (STEP)", type="primary", use_container_width=True, key="go_procurement"):
-            st.session_state['modulo_activo'] = 'procurement'
-            registrar_visita_silenciosa(usuario_actual, "Acceso Módulo", "Procurement (STEP)")
-            st.rerun()
+
+        if st.session_state['auth_procurement_ok']:
+            if st.button("📦 Ingresar a Procurement (STEP)", type="primary", use_container_width=True, key="go_proc_unlocked"):
+                st.session_state['modulo_activo'] = 'procurement'
+                st.rerun()
+        else:
+            with st.form("form_clave_procurement", border=False):
+                pwd_proc = st.text_input(
+                    "Contraseña de acceso Procurement",
+                    type="password",
+                    placeholder="Ingrese la clave del área Procurement...",
+                    key="input_pwd_proc"
+                )
+                sub_proc = st.form_submit_button("🔐 Validar e Ingresar a Procurement", type="primary", use_container_width=True)
+                if sub_proc:
+                    if hmac.compare_digest(pwd_proc.strip(), CLAVE_PROCUREMENT):
+                        st.session_state['auth_procurement_ok'] = True
+                        st.session_state['modulo_activo'] = 'procurement'
+                        registrar_visita_silenciosa(usuario_actual, "Acceso Módulo", "Procurement (Clave OK)")
+                        st.rerun()
+                    else:
+                        registrar_visita_silenciosa(usuario_actual, "Clave Incorrecta", "Procurement")
+                        st.error("⛔ Contraseña incorrecta para el módulo Procurement.")
 
     st.stop()
 
@@ -1414,7 +1464,7 @@ if st.session_state['modulo_activo'] == 'imports':
             <h1 class="mdf-hero-title">🚢 IMPORTS • BUSCADOR MDF STEP C.I</h1>
             <p class="mdf-hero-sub">Plataforma Corporativa de Extracción y Validación Técnica • Supply Chain</p>
         </div>
-        <div class="mdf-badge-ver">v5.0 Dev • Imports</div>
+        <div class="mdf-badge-ver">v5.1 Dev • Imports</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -1620,7 +1670,7 @@ if st.session_state['modulo_activo'] == 'imports':
         with ca3:
             if st.button("🗑️ Limpiar", type="secondary", use_container_width=True):
                 for k, v in defaults_sesion.items():
-                    if k != 'modulo_activo':
+                    if k not in ['modulo_activo', 'auth_imports_ok', 'auth_procurement_ok']:
                         st.session_state[k] = v
                 st.rerun()
 
@@ -1789,7 +1839,7 @@ elif st.session_state['modulo_activo'] == 'procurement':
             <h1 class="mdf-hero-title">📦 PROCUREMENT • CONSULTA COMERCIAL STEP</h1>
             <p class="mdf-hero-sub">Extracción de Lote, MOQ, Costos FOB, Punta Precio, Handling, Molde y Pack • Supply Chain</p>
         </div>
-        <div class="mdf-badge-ver">v5.0 Dev • Procurement</div>
+        <div class="mdf-badge-ver">v5.1 Dev • Procurement</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -1814,7 +1864,6 @@ elif st.session_state['modulo_activo'] == 'procurement':
 
     st.caption(f"☁️ Base en línea: **{nombre_step}** • Pestaña: `{hoja_proc}` (Última modificación en Drive: `{fecha_step}`)")
 
-    # KPIs de la base STEP
     total_skus_step = df_proc['_SKU_NORM'].nunique()
     habilitados = (df_proc.get('Indicador De Status Compra (Habilitado Para Compra)', pd.Series(dtype=str)).str.upper() == 'S').sum()
     con_lote = (df_proc.get('Indicador De Requiere Lote', pd.Series(dtype=str)).str.upper().isin(['S', 'SI', 'SÍ'])).sum()
