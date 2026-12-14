@@ -1,5 +1,6 @@
 import io
 import re
+import time
 import hmac
 import html
 import threading
@@ -64,28 +65,14 @@ st.markdown("""
     /* Barra superior de sesión */
     .mdf-topbar {
         display: flex;
-        justify-content: space-between;
+        justify-content: flex-end;
         align-items: center;
         background: #FFFFFF;
         border: 1px solid #E2E8F0;
         border-radius: 10px;
-        padding: 8px 16px;
+        padding: 9px 16px;
         margin-bottom: 12px;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-    }
-    .mdf-user-pill {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        font-size: 13px;
-        color: #334155;
-    }
-    .mdf-status-dot {
-        width: 8px;
-        height: 8px;
-        background-color: #10B981;
-        border-radius: 50%;
-        box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
     }
 
     /* Cabecera Principal (Hero Banner) */
@@ -135,11 +122,11 @@ st.markdown("""
         background: #FFFFFF;
         border: 1px solid #CBD5E1;
         border-radius: 16px;
-        padding: 26px 28px 20px 28px;
+        padding: 26px 28px 22px 28px;
         box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.06);
         transition: transform 0.18s ease, box-shadow 0.18s ease;
         margin-bottom: 10px;
-        min-height: 215px;
+        min-height: 195px;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
@@ -157,16 +144,6 @@ st.markdown("""
         justify-content: center;
         font-size: 24px;
         margin-bottom: 12px;
-    }
-    .mdf-hub-tag {
-        display: inline-block;
-        font-size: 11px;
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.8px;
-        padding: 3px 10px;
-        border-radius: 999px;
-        margin-bottom: 8px;
     }
 
     /* Tarjeta de Login y Acceso Denegado */
@@ -412,10 +389,14 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
+# --- CONSTANTES DE TIEMPO DE SESIÓN (30 MINUTOS) ---
+SESSION_TIMEOUT_SEG = 30 * 60  # 1800 segundos = 30 minutos
+
 # --- CONTROL DE ACCESO OAUTH (GOOGLE LOGIN + LISTA BLANCA) ---
 CORREOS_AUTORIZADOS = [str(c).strip().lower() for c in st.secrets.get("CORREOS_AUTORIZADOS", [])]
 
 if not st.user.is_logged_in:
+    st.session_state.clear()
     st.markdown("""
     <div class="mdf-auth-wrapper">
         <div class="mdf-auth-icon" style="background: #EFF6FF; color: #1D4ED8;">🔷</div>
@@ -439,6 +420,25 @@ if not st.user.is_logged_in:
 usuario_actual = str(st.user.email).strip().lower()
 nombre_usuario = str(getattr(st.user, "name", usuario_actual)).strip()
 
+# --- CONTROL DE EXPIRACIÓN POR INACTIVIDAD (30 MINUTOS) Y AISLAMIENTO POR USUARIO ---
+ahora_ts = time.time()
+usuario_sesion_previo = st.session_state.get('_owner_email', '')
+ultima_actividad_ts = st.session_state.get('_last_activity_ts', ahora_ts)
+
+if usuario_sesion_previo and usuario_sesion_previo != usuario_actual:
+    # Si cambia el usuario en el mismo navegador, limpiar todo el estado previo
+    st.session_state.clear()
+    st.session_state['_owner_email'] = usuario_actual
+    st.session_state['_last_activity_ts'] = ahora_ts
+elif (ahora_ts - ultima_actividad_ts) > SESSION_TIMEOUT_SEG:
+    # Expiró la sesión por superar 30 minutos de inactividad: limpiar todo y cerrar sesión
+    st.session_state.clear()
+    st.logout()
+    st.stop()
+else:
+    st.session_state['_owner_email'] = usuario_actual
+    st.session_state['_last_activity_ts'] = ahora_ts
+
 if usuario_actual not in CORREOS_AUTORIZADOS:
     st.markdown(f"""
     <div class="mdf-auth-wrapper" style="border-top: 4px solid #DC2626;">
@@ -457,6 +457,7 @@ if usuario_actual not in CORREOS_AUTORIZADOS:
     _, col_out, _ = st.columns([1.35, 1.3, 1.35])
     with col_out:
         if st.button("🚪 Cerrar sesión y cambiar cuenta", type="primary", use_container_width=True):
+            st.session_state.clear()
             st.logout()
     st.stop()
 
@@ -471,15 +472,14 @@ URL_REGISTRO_VISITAS = st.secrets.get("URL_REGISTRO_VISITAS", "")
 DRIVE_FILE_ID = str(st.secrets.get("DRIVE_FILE_ID", "")).strip()
 STEP_FILE_ID = str(st.secrets.get("STEP_FILE_ID", "")).strip()
 
-# Claves por módulo (se leen desde Secrets con respaldo seguro)
 CLAVE_IMPORTS = str(st.secrets.get("CLAVE_IMPORTS", "CI2027")).strip()
 CLAVE_PROCUREMENT = str(st.secrets.get("CLAVE_PROCUREMENT", "CIprocu.2027")).strip()
 
-# --- INICIALIZACIÓN DE ESTADO DE SESIÓN ---
+# --- INICIALIZACIÓN DE ESTADO DE SESIÓN LIMPIO POR USUARIO ---
 defaults_sesion = {
-    'modulo_activo': None,          # None = Pantalla principal | 'imports' | 'procurement'
-    'auth_imports_ok': False,       # Validación de contraseña para Imports
-    'auth_procurement_ok': False,   # Validación de contraseña para Procurement
+    'modulo_activo': None,
+    'auth_imports_ok': False,
+    'auth_procurement_ok': False,
     'res_exactas': {'cards': [], 'excel': [], 'meta': []},
     'res_otra_feria': {'cards': [], 'excel': [], 'meta': []},
     'res_sap': {'cards': [], 'excel': [], 'meta': []},
@@ -507,7 +507,7 @@ for k, v in defaults_sesion.items():
     if k not in st.session_state:
         st.session_state[k] = v
 
-# Guardia de seguridad: evita entrar a un módulo sin su contraseña validada
+# Guardia de seguridad de módulo
 if st.session_state['modulo_activo'] == 'imports' and not st.session_state['auth_imports_ok']:
     st.session_state['modulo_activo'] = None
 elif st.session_state['modulo_activo'] == 'procurement' and not st.session_state['auth_procurement_ok']:
@@ -516,7 +516,6 @@ elif st.session_state['modulo_activo'] == 'procurement' and not st.session_state
 # --- CONEXIÓN AUTOMÁTICA A GOOGLE DRIVE ---
 @st.cache_data(ttl=1800, show_spinner=False)
 def descargar_archivo_desde_drive(file_id, nombre_param="DRIVE_FILE_ID"):
-    """Descarga un archivo Excel desde Google Drive usando la Cuenta de Servicio."""
     tiene_sa = "gcp_service_account" in st.secrets
     if not tiene_sa and not file_id:
         return None, None, f"No se detectaron ni `gcp_service_account` ni `{nombre_param}` en la raíz de Secrets."
@@ -719,7 +718,6 @@ def construir_bytes_excel_simple(lista_dicts, nombre_hoja="Datos"):
     return buf.getvalue()
 
 def renderizar_tarjeta_html(titulo_hoja, badge_derecha, filas_estructuradas, estilo_proc=False):
-    """filas_estructuradas acepta tuplas (campo, valor) o ('__SECCION__', titulo_seccion)."""
     filas_html = []
     cls_sec = "mdf-ficha-sec mdf-ficha-sec-proc" if estilo_proc else "mdf-ficha-sec"
     cls_head = "mdf-ficha-head mdf-ficha-head-proc" if estilo_proc else "mdf-ficha-head"
@@ -1303,32 +1301,25 @@ def ejecutar_busqueda_procurement(lista_skus, df_proc):
 # --- ANCLA SUPERIOR ABSOLUTA ---
 st.markdown("<div id='top-pagina' style='scroll-margin-top: 24px;'></div>", unsafe_allow_html=True)
 
-# --- BARRA SUPERIOR DE SESIÓN ACTIVA Y NAVEGACIÓN ---
+# --- BARRA SUPERIOR DE SESIÓN ACTIVA Y NAVEGACIÓN (SIN TEXTO CONECTADO COMO...) ---
 if st.session_state['modulo_activo'] is None:
     c_usr, c_btn_out = st.columns([6.5, 1.1])
     with c_usr:
-        st.markdown(f"""
+        st.markdown("""
         <div class="mdf-topbar">
-            <div class="mdf-user-pill">
-                <span class="mdf-status-dot"></span>
-                <span>Conectado como <b>{html.escape(nombre_usuario)}</b> <span style="color:#64748B;">({html.escape(usuario_actual)})</span></span>
-            </div>
-            <span style="font-size:11.5px; color:#1D4ED8; font-weight:600;">🔷 Portal Unificado Supply Chain</span>
+            <span style="font-size:11.5px; color:#1D4ED8; font-weight:600;">🔷 Portal Unificado Supply Chain • Sesión segura (30 min)</span>
         </div>
         """, unsafe_allow_html=True)
     with c_btn_out:
         if st.button("🚪 Cerrar sesión", type="secondary", use_container_width=True):
+            st.session_state.clear()
             st.logout()
 else:
     c_usr, c_home, c_sync, c_btn_out = st.columns([4.2, 1.6, 1.3, 1.1])
     with c_usr:
-        st.markdown(f"""
+        st.markdown("""
         <div class="mdf-topbar">
-            <div class="mdf-user-pill">
-                <span class="mdf-status-dot"></span>
-                <span><b>{html.escape(nombre_usuario)}</b> <span style="color:#64748B;">({html.escape(usuario_actual)})</span></span>
-            </div>
-            <span style="font-size:11.5px; color:#059669; font-weight:600;">☁️ Drive En Línea</span>
+            <span style="font-size:11.5px; color:#059669; font-weight:600;">☁️ Drive En Línea • Sesión segura (30 min)</span>
         </div>
         """, unsafe_allow_html=True)
     with c_home:
@@ -1344,6 +1335,7 @@ else:
             st.rerun()
     with c_btn_out:
         if st.button("🚪 Cerrar sesión", type="secondary", use_container_width=True):
+            st.session_state.clear()
             st.logout()
 
 # ==============================================================================
@@ -1356,7 +1348,7 @@ if st.session_state['modulo_activo'] is None:
             <h1 class="mdf-hero-title">🔷 PLATAFORMA CORPORATIVA STEP C.I</h1>
             <p class="mdf-hero-sub">Seleccione su área operativa e ingrese la clave de acceso correspondiente • Supply Chain</p>
         </div>
-        <div class="mdf-badge-ver">v5.1 Dev • Doble Clave</div>
+        <div class="mdf-badge-ver">v5.2 Dev • Doble Clave</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -1373,7 +1365,6 @@ if st.session_state['modulo_activo'] is None:
                     <div class="mdf-hub-icon" style="background: #EFF6FF; color: #1D4ED8;">🚢</div>
                     <span style="font-size:11.5px; font-weight:600; color:{color_est_imp};">{estado_imp}</span>
                 </div>
-                <span class="mdf-hub-tag" style="background: #DBEAFE; color: #1E40AF;">Módulo Técnico &amp; Órdenes</span>
                 <h2 style="margin: 4px 0 8px 0; font-size: 22px; font-weight: 700; color: #0F172A;">
                     1. IMPORTS — Buscador MDF STEP
                 </h2>
@@ -1418,7 +1409,6 @@ if st.session_state['modulo_activo'] is None:
                     <div class="mdf-hub-icon" style="background: #ECFDF5; color: #059669;">📦</div>
                     <span style="font-size:11.5px; font-weight:600; color:{color_est_proc};">{estado_proc}</span>
                 </div>
-                <span class="mdf-hub-tag" style="background: #D1FAE5; color: #065F46;">Módulo Comercial &amp; Costos</span>
                 <h2 style="margin: 4px 0 8px 0; font-size: 22px; font-weight: 700; color: #0F172A;">
                     2. PROCUREMENT — Consulta STEP
                 </h2>
@@ -1464,7 +1454,7 @@ if st.session_state['modulo_activo'] == 'imports':
             <h1 class="mdf-hero-title">🚢 IMPORTS • BUSCADOR MDF STEP C.I</h1>
             <p class="mdf-hero-sub">Plataforma Corporativa de Extracción y Validación Técnica • Supply Chain</p>
         </div>
-        <div class="mdf-badge-ver">v5.1 Dev • Imports</div>
+        <div class="mdf-badge-ver">v5.2 Dev • Imports</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -1839,7 +1829,7 @@ elif st.session_state['modulo_activo'] == 'procurement':
             <h1 class="mdf-hero-title">📦 PROCUREMENT • CONSULTA COMERCIAL STEP</h1>
             <p class="mdf-hero-sub">Extracción de Lote, MOQ, Costos FOB, Punta Precio, Handling, Molde y Pack • Supply Chain</p>
         </div>
-        <div class="mdf-badge-ver">v5.1 Dev • Procurement</div>
+        <div class="mdf-badge-ver">v5.2 Dev • Procurement</div>
     </div>
     """, unsafe_allow_html=True)
 
