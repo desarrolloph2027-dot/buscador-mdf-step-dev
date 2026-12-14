@@ -392,11 +392,51 @@ st.markdown("""
 # --- CONSTANTES DE TIEMPO DE SESIÓN (30 MINUTOS) ---
 SESSION_TIMEOUT_SEG = 30 * 60  # 1800 segundos = 30 minutos
 
+# --- ESTADO BASE LIMPIO POR USUARIO ---
+defaults_sesion = {
+    'modulo_activo': None,
+    'auth_imports_ok': False,
+    'auth_procurement_ok': False,
+    'res_exactas': {'cards': [], 'excel': [], 'meta': []},
+    'res_otra_feria': {'cards': [], 'excel': [], 'meta': []},
+    'res_sap': {'cards': [], 'excel': [], 'meta': []},
+    'incluir_otra_feria': None,
+    'faltantes_po': [],
+    'faltantes_para_sap': [],
+    'faltantes_export': [],
+    'problemas_otra_feria': [],
+    'kpi_busqueda': None,
+    'busqueda_activa': False,
+    'modo_ultima_busqueda': 0,
+    'excel_tiene_col_feria': False,
+    'recuperados_directo_mdf': 0,
+    'sap_consultado': False,
+    'msg_sap': "",
+    'proc_busqueda_activa': False,
+    'proc_cards': [],
+    'proc_excel': [],
+    'proc_meta': [],
+    'proc_faltantes': [],
+    'proc_kpi': {'analizados': 0, 'encontrados': 0, 'no_encontrados': 0},
+    'visita_inicial_registrada': False
+}
+
+def reiniciar_estado_sesion():
+    for k, v in defaults_sesion.items():
+        st.session_state[k] = v
+    st.session_state.pop('_owner_email', None)
+    st.session_state.pop('_last_activity_ts', None)
+
+def cerrar_sesion_limpia():
+    reiniciar_estado_sesion()
+    st.logout()
+    st.stop()
+
 # --- CONTROL DE ACCESO OAUTH (GOOGLE LOGIN + LISTA BLANCA) ---
 CORREOS_AUTORIZADOS = [str(c).strip().lower() for c in st.secrets.get("CORREOS_AUTORIZADOS", [])]
 
 if not st.user.is_logged_in:
-    st.session_state.clear()
+    reiniciar_estado_sesion()
     st.markdown("""
     <div class="mdf-auth-wrapper">
         <div class="mdf-auth-icon" style="background: #EFF6FF; color: #1D4ED8;">🔷</div>
@@ -426,15 +466,11 @@ usuario_sesion_previo = st.session_state.get('_owner_email', '')
 ultima_actividad_ts = st.session_state.get('_last_activity_ts', ahora_ts)
 
 if usuario_sesion_previo and usuario_sesion_previo != usuario_actual:
-    # Si cambia el usuario en el mismo navegador, limpiar todo el estado previo
-    st.session_state.clear()
+    reiniciar_estado_sesion()
     st.session_state['_owner_email'] = usuario_actual
     st.session_state['_last_activity_ts'] = ahora_ts
 elif (ahora_ts - ultima_actividad_ts) > SESSION_TIMEOUT_SEG:
-    # Expiró la sesión por superar 30 minutos de inactividad: limpiar todo y cerrar sesión
-    st.session_state.clear()
-    st.logout()
-    st.stop()
+    cerrar_sesion_limpia()
 else:
     st.session_state['_owner_email'] = usuario_actual
     st.session_state['_last_activity_ts'] = ahora_ts
@@ -457,9 +493,13 @@ if usuario_actual not in CORREOS_AUTORIZADOS:
     _, col_out, _ = st.columns([1.35, 1.3, 1.35])
     with col_out:
         if st.button("🚪 Cerrar sesión y cambiar cuenta", type="primary", use_container_width=True):
-            st.session_state.clear()
-            st.logout()
+            cerrar_sesion_limpia()
     st.stop()
+
+# --- INICIALIZACIÓN DE LLAVES FALTANTES EN SESIÓN ---
+for k, v in defaults_sesion.items():
+    if k not in st.session_state:
+        st.session_state[k] = v
 
 # --- CONSTANTES Y SECRETOS ---
 HOJAS_AUXILIARES_EXCLUIDAS = {
@@ -475,42 +515,10 @@ STEP_FILE_ID = str(st.secrets.get("STEP_FILE_ID", "")).strip()
 CLAVE_IMPORTS = str(st.secrets.get("CLAVE_IMPORTS", "CI2027")).strip()
 CLAVE_PROCUREMENT = str(st.secrets.get("CLAVE_PROCUREMENT", "CIprocu.2027")).strip()
 
-# --- INICIALIZACIÓN DE ESTADO DE SESIÓN LIMPIO POR USUARIO ---
-defaults_sesion = {
-    'modulo_activo': None,
-    'auth_imports_ok': False,
-    'auth_procurement_ok': False,
-    'res_exactas': {'cards': [], 'excel': [], 'meta': []},
-    'res_otra_feria': {'cards': [], 'excel': [], 'meta': []},
-    'res_sap': {'cards': [], 'excel': [], 'meta': []},
-    'incluir_otra_feria': None,
-    'faltantes_po': [],
-    'faltantes_para_sap': [],
-    'faltantes_export': [],
-    'problemas_otra_feria': [],
-    'kpi_busqueda': None,
-    'busqueda_activa': False,
-    'modo_ultima_busqueda': 0,
-    'excel_tiene_col_feria': False,
-    'recuperados_directo_mdf': 0,
-    'sap_consultado': False,
-    'msg_sap': "",
-    'proc_busqueda_activa': False,
-    'proc_cards': [],
-    'proc_excel': [],
-    'proc_meta': [],
-    'proc_faltantes': [],
-    'proc_kpi': {'analizados': 0, 'encontrados': 0, 'no_encontrados': 0},
-    'visita_inicial_registrada': False
-}
-for k, v in defaults_sesion.items():
-    if k not in st.session_state:
-        st.session_state[k] = v
-
 # Guardia de seguridad de módulo
-if st.session_state['modulo_activo'] == 'imports' and not st.session_state['auth_imports_ok']:
+if st.session_state.get('modulo_activo') == 'imports' and not st.session_state.get('auth_imports_ok'):
     st.session_state['modulo_activo'] = None
-elif st.session_state['modulo_activo'] == 'procurement' and not st.session_state['auth_procurement_ok']:
+elif st.session_state.get('modulo_activo') == 'procurement' and not st.session_state.get('auth_procurement_ok'):
     st.session_state['modulo_activo'] = None
 
 # --- CONEXIÓN AUTOMÁTICA A GOOGLE DRIVE ---
@@ -566,7 +574,7 @@ def registrar_visita_silenciosa(usuario, accion="Inicio Web", detalle=""):
             pass
     threading.Thread(target=_enviar, daemon=True).start()
 
-if not st.session_state['visita_inicial_registrada']:
+if not st.session_state.get('visita_inicial_registrada'):
     registrar_visita_silenciosa(usuario_actual, "Inicio Sesión Web", nombre_usuario)
     st.session_state['visita_inicial_registrada'] = True
 
@@ -1301,8 +1309,8 @@ def ejecutar_busqueda_procurement(lista_skus, df_proc):
 # --- ANCLA SUPERIOR ABSOLUTA ---
 st.markdown("<div id='top-pagina' style='scroll-margin-top: 24px;'></div>", unsafe_allow_html=True)
 
-# --- BARRA SUPERIOR DE SESIÓN ACTIVA Y NAVEGACIÓN (SIN TEXTO CONECTADO COMO...) ---
-if st.session_state['modulo_activo'] is None:
+# --- BARRA SUPERIOR DE SESIÓN ACTIVA Y NAVEGACIÓN ---
+if st.session_state.get('modulo_activo') is None:
     c_usr, c_btn_out = st.columns([6.5, 1.1])
     with c_usr:
         st.markdown("""
@@ -1312,8 +1320,7 @@ if st.session_state['modulo_activo'] is None:
         """, unsafe_allow_html=True)
     with c_btn_out:
         if st.button("🚪 Cerrar sesión", type="secondary", use_container_width=True):
-            st.session_state.clear()
-            st.logout()
+            cerrar_sesion_limpia()
 else:
     c_usr, c_home, c_sync, c_btn_out = st.columns([4.2, 1.6, 1.3, 1.1])
     with c_usr:
@@ -1335,20 +1342,19 @@ else:
             st.rerun()
     with c_btn_out:
         if st.button("🚪 Cerrar sesión", type="secondary", use_container_width=True):
-            st.session_state.clear()
-            st.logout()
+            cerrar_sesion_limpia()
 
 # ==============================================================================
 # VISTA 0: PANTALLA PRINCIPAL CON DOBLE CONTRASEÑA POR MÓDULO
 # ==============================================================================
-if st.session_state['modulo_activo'] is None:
+if st.session_state.get('modulo_activo') is None:
     st.markdown("""
     <div class="mdf-hero">
         <div>
             <h1 class="mdf-hero-title">🔷 PLATAFORMA CORPORATIVA STEP C.I</h1>
             <p class="mdf-hero-sub">Seleccione su área operativa e ingrese la clave de acceso correspondiente • Supply Chain</p>
         </div>
-        <div class="mdf-badge-ver">v5.2 Dev • Doble Clave</div>
+        <div class="mdf-badge-ver">v5.3 Dev • Doble Clave</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -1356,8 +1362,8 @@ if st.session_state['modulo_activo'] is None:
 
     # --- TARJETA 1: IMPORTS ---
     with col_imp:
-        estado_imp = "🔓 Desbloqueado en esta sesión" if st.session_state['auth_imports_ok'] else "🔒 Requiere clave de Imports"
-        color_est_imp = "#059669" if st.session_state['auth_imports_ok'] else "#64748B"
+        estado_imp = "🔓 Desbloqueado en esta sesión" if st.session_state.get('auth_imports_ok') else "🔒 Requiere clave de Imports"
+        color_est_imp = "#059669" if st.session_state.get('auth_imports_ok') else "#64748B"
         st.markdown(f"""
         <div class="mdf-hub-card" style="border-top: 5px solid #1D4ED8;">
             <div>
@@ -1375,7 +1381,7 @@ if st.session_state['modulo_activo'] is None:
         </div>
         """, unsafe_allow_html=True)
 
-        if st.session_state['auth_imports_ok']:
+        if st.session_state.get('auth_imports_ok'):
             if st.button("🚢 Ingresar a Imports (MDF STEP)", type="primary", use_container_width=True, key="go_imports_unlocked"):
                 st.session_state['modulo_activo'] = 'imports'
                 st.rerun()
@@ -1400,8 +1406,8 @@ if st.session_state['modulo_activo'] is None:
 
     # --- TARJETA 2: PROCUREMENT ---
     with col_proc:
-        estado_proc = "🔓 Desbloqueado en esta sesión" if st.session_state['auth_procurement_ok'] else "🔒 Requiere clave de Procurement"
-        color_est_proc = "#059669" if st.session_state['auth_procurement_ok'] else "#64748B"
+        estado_proc = "🔓 Desbloqueado en esta sesión" if st.session_state.get('auth_procurement_ok') else "🔒 Requiere clave de Procurement"
+        color_est_proc = "#059669" if st.session_state.get('auth_procurement_ok') else "#64748B"
         st.markdown(f"""
         <div class="mdf-hub-card" style="border-top: 5px solid #059669;">
             <div>
@@ -1419,7 +1425,7 @@ if st.session_state['modulo_activo'] is None:
         </div>
         """, unsafe_allow_html=True)
 
-        if st.session_state['auth_procurement_ok']:
+        if st.session_state.get('auth_procurement_ok'):
             if st.button("📦 Ingresar a Procurement (STEP)", type="primary", use_container_width=True, key="go_proc_unlocked"):
                 st.session_state['modulo_activo'] = 'procurement'
                 st.rerun()
@@ -1447,14 +1453,14 @@ if st.session_state['modulo_activo'] is None:
 # ==============================================================================
 # VISTA 1: MÓDULO IMPORTS (BUSCADOR MDF STEP ORIGINAL)
 # ==============================================================================
-if st.session_state['modulo_activo'] == 'imports':
+if st.session_state.get('modulo_activo') == 'imports':
     st.markdown("""
     <div class="mdf-hero">
         <div>
             <h1 class="mdf-hero-title">🚢 IMPORTS • BUSCADOR MDF STEP C.I</h1>
             <p class="mdf-hero-sub">Plataforma Corporativa de Extracción y Validación Técnica • Supply Chain</p>
         </div>
-        <div class="mdf-badge-ver">v5.2 Dev • Imports</div>
+        <div class="mdf-badge-ver">v5.3 Dev • Imports</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -1617,7 +1623,7 @@ if st.session_state['modulo_activo'] == 'imports':
 
                 procesar_busqueda_items(items_cm, bd, modo_actual=2, excel_tiene_feria=tiene_col_f)
 
-    if st.session_state['busqueda_activa']:
+    if st.session_state.get('busqueda_activa'):
         st.markdown("<hr style='border:none; border-top:1px solid #CBD5E1; margin: 18px 0;'>", unsafe_allow_html=True)
         kpi = st.session_state['kpi_busqueda']
 
@@ -1625,7 +1631,7 @@ if st.session_state['modulo_activo'] == 'imports':
         excel_consolidado = list(st.session_state['res_exactas']['excel'])
         meta_consolidado = list(st.session_state['res_exactas']['meta'])
 
-        if st.session_state['incluir_otra_feria'] is True:
+        if st.session_state.get('incluir_otra_feria') is True:
             cards_consolidado.extend(st.session_state['res_otra_feria']['cards'])
             excel_consolidado.extend(st.session_state['res_otra_feria']['excel'])
             meta_consolidado.extend(st.session_state['res_otra_feria']['meta'])
@@ -1660,7 +1666,7 @@ if st.session_state['modulo_activo'] == 'imports':
         with ca3:
             if st.button("🗑️ Limpiar", type="secondary", use_container_width=True):
                 for k, v in defaults_sesion.items():
-                    if k not in ['modulo_activo', 'auth_imports_ok', 'auth_procurement_ok']:
+                    if k not in ['modulo_activo', 'auth_imports_ok', 'auth_procurement_ok', 'visita_inicial_registrada']:
                         st.session_state[k] = v
                 st.rerun()
 
@@ -1685,18 +1691,18 @@ if st.session_state['modulo_activo'] == 'imports':
         </div>
         """, unsafe_allow_html=True)
 
-        if st.session_state['msg_sap']:
+        if st.session_state.get('msg_sap'):
             st.success(st.session_state['msg_sap'])
 
-        if st.session_state['faltantes_po']:
+        if st.session_state.get('faltantes_po'):
             st.markdown(
                 f"<div class='mdf-alert mdf-alert-amber'><b>⚠️ POs no encontradas en Mach Madre ({len(st.session_state['faltantes_po'])}):</b> {', '.join(st.session_state['faltantes_po'])}</div>",
                 unsafe_allow_html=True
             )
 
-        falt_sap = st.session_state['faltantes_para_sap']
+        falt_sap = st.session_state.get('faltantes_para_sap', [])
         if falt_sap:
-            modo_u = st.session_state['modo_ultima_busqueda']
+            modo_u = st.session_state.get('modo_ultima_busqueda', 0)
             if modo_u == 0:
                 lineas_r = [f"• PO <b>{x['po']}</b> | SKU <b>{x['sku']}</b>: Sin registro en familias MDF." for x in falt_sap]
             elif modo_u == 1:
@@ -1706,7 +1712,7 @@ if st.session_state['modulo_activo'] == 'imports':
 
             titulo_r = (
                 f"⚠️ Registros sin coincidencia en Consolidado ni en MDF SAP ({len(falt_sap)}):"
-                if st.session_state['sap_consultado'] else
+                if st.session_state.get('sap_consultado') else
                 f"⚠️ Registros no encontrados en Consolidado MDF ({len(falt_sap)}):"
             )
             st.markdown(
@@ -1723,7 +1729,7 @@ if st.session_state['modulo_activo'] == 'imports':
                     use_container_width=True
                 )
             with cb2:
-                if bd['nombre_sap'] and not st.session_state['sap_consultado']:
+                if bd['nombre_sap'] and not st.session_state.get('sap_consultado'):
                     if st.button("🔎 Rescatar desde MDF SAP", type="primary", use_container_width=True):
                         with st.spinner("Consultando base de respaldo MDF SAP..."):
                             df_sap = cargar_hoja_mdf_sap(bytes_consolidado, bd['nombre_sap'])
@@ -1822,14 +1828,14 @@ if st.session_state['modulo_activo'] == 'imports':
 # ==============================================================================
 # VISTA 2: MÓDULO PROCUREMENT (CONSULTA STEP POR SKU)
 # ==============================================================================
-elif st.session_state['modulo_activo'] == 'procurement':
+elif st.session_state.get('modulo_activo') == 'procurement':
     st.markdown("""
     <div class="mdf-hero mdf-hero-proc">
         <div>
             <h1 class="mdf-hero-title">📦 PROCUREMENT • CONSULTA COMERCIAL STEP</h1>
             <p class="mdf-hero-sub">Extracción de Lote, MOQ, Costos FOB, Punta Precio, Handling, Molde y Pack • Supply Chain</p>
         </div>
-        <div class="mdf-badge-ver">v5.2 Dev • Procurement</div>
+        <div class="mdf-badge-ver">v5.3 Dev • Procurement</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -1898,7 +1904,7 @@ elif st.session_state['modulo_activo'] == 'procurement':
             lista_s = list(dict.fromkeys([re.sub(r'\.0$', '', s) for s in re.split(r'[,\s]+', raw_s) if s]))
             ejecutar_busqueda_procurement(lista_s, df_proc)
 
-    if st.session_state['proc_busqueda_activa']:
+    if st.session_state.get('proc_busqueda_activa'):
         st.markdown("<hr style='border:none; border-top:1px solid #CBD5E1; margin: 18px 0;'>", unsafe_allow_html=True)
         pkpi = st.session_state['proc_kpi']
         df_proc_rep = pd.DataFrame(st.session_state['proc_excel']) if st.session_state['proc_excel'] else pd.DataFrame()
@@ -1949,13 +1955,13 @@ elif st.session_state['modulo_activo'] == 'procurement':
         </div>
         """, unsafe_allow_html=True)
 
-        if st.session_state['proc_faltantes']:
+        if st.session_state.get('proc_faltantes'):
             st.markdown(
                 f"<div class='mdf-alert mdf-alert-red'><b>⚠️ SKUs no encontrados en maestro STEP ({len(st.session_state['proc_faltantes'])}):</b> {', '.join(st.session_state['proc_faltantes'])}</div>",
                 unsafe_allow_html=True
             )
 
-        if st.session_state['proc_cards']:
+        if st.session_state.get('proc_cards'):
             st.markdown(f"#### 📦 Fichas Comerciales STEP ({len(st.session_state['proc_cards'])})")
             st.markdown(f"<div class='mdf-fichas-grid'>{''.join(st.session_state['proc_cards'])}</div>", unsafe_allow_html=True)
 
