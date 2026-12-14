@@ -1,0 +1,12 @@
+streamlit>=1.42.0
+Authlib>=1.3.2
+pandas>=2.2.0
+openpyxl>=3.1.5
+xlrd>=2.0.1
+requests>=2.32.0
+matplotlib>=3.9.0
+google-api-python-client>=2.150.0
+google-auth>=2.35.0
+fpdf2>=2.7.9
+Authlib>=1.3.2
+httpx>=0.27.0
